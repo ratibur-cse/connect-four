@@ -1,0 +1,462 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <title>Connect Four - AI Battle</title>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/phaser/3.70.0/phaser.min.js"></script>
+    <style>
+        html,
+        body {
+            margin: 0;
+            padding: 0;
+            height: 100%;
+            background: radial-gradient(circle at center, #1a1a2e 0%, #0d0d18 100%);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-family: 'Segoe UI', Arial, sans-serif;
+            overflow: hidden;
+        }
+
+        #game-container {
+            box-shadow: 0 0 60px rgba(80, 120, 255, 0.25);
+            border-radius: 12px;
+            max-width: 100vw;
+            max-height: 100vh;
+        }
+    </style>
+</head>
+
+<body>
+    <div id="game-container"></div>
+    <script>
+
+        // ============================================================
+        // CONNECT FOUR - CORE LOGIC
+        // ============================================================
+        const ROWS = 6;
+        const COLS = 7;
+        const EMPTY = 0;
+        const PLAYER = 1;   // human - red
+        const AI = 2;        // ai - yellow
+        const AI_DEPTH = 7;  // hard mode only
+
+        function createBoard() {
+            return Array.from({ length: ROWS }, () => Array(COLS).fill(EMPTY));
+        }
+
+        function getValidCols(board) {
+            const valid = [];
+            for (let c = 0; c < COLS; c++) {
+                if (board[0][c] === EMPTY) valid.push(c);
+            }
+            return valid;
+        }
+
+        function dropPiece(board, col, piece) {
+            for (let r = ROWS - 1; r >= 0; r--) {
+                if (board[r][col] === EMPTY) {
+                    board[r][col] = piece;
+                    return r;
+                }
+            }
+            return -1;
+        }
+
+        function checkWinner(board, piece) {
+            for (let r = 0; r < ROWS; r++) {
+                for (let c = 0; c < COLS - 3; c++) {
+                    if (board[r][c] === piece && board[r][c + 1] === piece && board[r][c + 2] === piece && board[r][c + 3] === piece) {
+                        return [[r, c], [r, c + 1], [r, c + 2], [r, c + 3]];
+                    }
+                }
+            }
+            for (let c = 0; c < COLS; c++) {
+                for (let r = 0; r < ROWS - 3; r++) {
+                    if (board[r][c] === piece && board[r + 1][c] === piece && board[r + 2][c] === piece && board[r + 3][c] === piece) {
+                        return [[r, c], [r + 1, c], [r + 2, c], [r + 3, c]];
+                    }
+                }
+            }
+            for (let r = 0; r < ROWS - 3; r++) {
+                for (let c = 0; c < COLS - 3; c++) {
+                    if (board[r][c] === piece && board[r + 1][c + 1] === piece && board[r + 2][c + 2] === piece && board[r + 3][c + 3] === piece) {
+                        return [[r, c], [r + 1, c + 1], [r + 2, c + 2], [r + 3, c + 3]];
+                    }
+                }
+            }
+            for (let r = 3; r < ROWS; r++) {
+                for (let c = 0; c < COLS - 3; c++) {
+                    if (board[r][c] === piece && board[r - 1][c + 1] === piece && board[r - 2][c + 2] === piece && board[r - 3][c + 3] === piece) {
+                        return [[r, c], [r - 1, c + 1], [r - 2, c + 2], [r - 3, c + 3]];
+                    }
+                }
+            }
+            return null;
+        }
+
+        function isBoardFull(board) {
+            return getValidCols(board).length === 0;
+        }
+
+        function evaluateWindow(window, piece) {
+            const opp = piece === PLAYER ? AI : PLAYER;
+            let score = 0;
+            const pieceCount = window.filter(x => x === piece).length;
+            const emptyCount = window.filter(x => x === EMPTY).length;
+            const oppCount = window.filter(x => x === opp).length;
+
+            if (pieceCount === 4) score += 100000;
+            else if (pieceCount === 3 && emptyCount === 1) score += 100;
+            else if (pieceCount === 2 && emptyCount === 2) score += 10;
+
+            if (oppCount === 3 && emptyCount === 1) score -= 120;
+            else if (oppCount === 2 && emptyCount === 2) score -= 8;
+
+            return score;
+        }
+
+        function scorePosition(board, piece) {
+            let score = 0;
+            const centerCol = Math.floor(COLS / 2);
+            let centerCount = 0;
+            for (let r = 0; r < ROWS; r++) if (board[r][centerCol] === piece) centerCount++;
+            score += centerCount * 6;
+
+            for (let r = 0; r < ROWS; r++) {
+                for (let c = 0; c < COLS - 3; c++) {
+                    const window = [board[r][c], board[r][c + 1], board[r][c + 2], board[r][c + 3]];
+                    score += evaluateWindow(window, piece);
+                }
+            }
+            for (let c = 0; c < COLS; c++) {
+                for (let r = 0; r < ROWS - 3; r++) {
+                    const window = [board[r][c], board[r + 1][c], board[r + 2][c], board[r + 3][c]];
+                    score += evaluateWindow(window, piece);
+                }
+            }
+            for (let r = 0; r < ROWS - 3; r++) {
+                for (let c = 0; c < COLS - 3; c++) {
+                    const window = [board[r][c], board[r + 1][c + 1], board[r + 2][c + 2], board[r + 3][c + 3]];
+                    score += evaluateWindow(window, piece);
+                }
+            }
+            for (let r = 3; r < ROWS; r++) {
+                for (let c = 0; c < COLS - 3; c++) {
+                    const window = [board[r][c], board[r - 1][c + 1], board[r - 2][c + 2], board[r - 3][c + 3]];
+                    score += evaluateWindow(window, piece);
+                }
+            }
+            return score;
+        }
+
+        function isTerminalNode(board) {
+            return checkWinner(board, PLAYER) !== null || checkWinner(board, AI) !== null || isBoardFull(board);
+        }
+
+        function orderedValidCols(board) {
+            const valid = getValidCols(board);
+            const center = COLS / 2;
+            return valid.sort((a, b) => Math.abs(a - center) - Math.abs(b - center));
+        }
+
+        function minimax(board, depth, alpha, beta, maximizingPlayer) {
+            const validCols = orderedValidCols(board);
+            const terminal = isTerminalNode(board);
+
+            if (depth === 0 || terminal) {
+                if (terminal) {
+                    if (checkWinner(board, AI)) return [null, 10000000 + depth];
+                    else if (checkWinner(board, PLAYER)) return [null, -10000000 - depth];
+                    else return [null, 0];
+                } else {
+                    return [null, scorePosition(board, AI)];
+                }
+            }
+
+            let bestCol = validCols[0];
+
+            if (maximizingPlayer) {
+                let value = -Infinity;
+                for (const col of validCols) {
+                    const tempBoard = board.map(row => row.slice());
+                    dropPiece(tempBoard, col, AI);
+                    const newScore = minimax(tempBoard, depth - 1, alpha, beta, false)[1];
+                    if (newScore > value) {
+                        value = newScore;
+                        bestCol = col;
+                    }
+                    alpha = Math.max(alpha, value);
+                    if (alpha >= beta) break;
+                }
+                return [bestCol, value];
+            } else {
+                let value = Infinity;
+                for (const col of validCols) {
+                    const tempBoard = board.map(row => row.slice());
+                    dropPiece(tempBoard, col, PLAYER);
+                    const newScore = minimax(tempBoard, depth - 1, alpha, beta, true)[1];
+                    if (newScore < value) {
+                        value = newScore;
+                        bestCol = col;
+                    }
+                    beta = Math.min(beta, value);
+                    if (alpha >= beta) break;
+                }
+                return [bestCol, value];
+            }
+        }
+
+        function getAiMove(board, depth) {
+            for (const col of getValidCols(board)) {
+                const temp = board.map(row => row.slice());
+                dropPiece(temp, col, AI);
+                if (checkWinner(temp, AI)) return col;
+            }
+            for (const col of getValidCols(board)) {
+                const temp = board.map(row => row.slice());
+                dropPiece(temp, col, PLAYER);
+                if (checkWinner(temp, PLAYER)) return col;
+            }
+            const [col] = minimax(board, depth, -Infinity, Infinity, true);
+            return col;
+        }
+
+        // ============================================================
+        // PHASER GAME - PORTRAIT LAYOUT (1080 x 1920)
+        // ============================================================
+        const CELL = 150;
+        const BOARD_PAD_TOP = 360;
+        const BOARD_PAD_X = 15;
+        const WIDTH = 1080;
+        const HEIGHT = 1920;
+        const BOARD_H = ROWS * CELL;
+
+        const COLOR_BG = 0x16213e;
+        const COLOR_BOARD = 0x2956a3;
+        const COLOR_EMPTY_SLOT = 0x16213e;
+        const COLOR_PLAYER = 0xff4d5e;
+        const COLOR_AI = 0xffd23f;
+
+        let board, currentTurn, gameOver, scene, animLock;
+        let scoreP = 0, scoreA = 0, draws = 0;
+        let slotGraphics = [];
+        let statusText, scoreText, hoverIndicator, restartBtn;
+        let aiThinkingText;
+
+        const config = {
+            type: Phaser.AUTO,
+            width: WIDTH,
+            height: HEIGHT,
+            backgroundColor: COLOR_BG,
+            parent: 'game-container',
+            scale: {
+                mode: Phaser.Scale.FIT,
+                autoCenter: Phaser.Scale.CENTER_BOTH
+            },
+            scene: { create, update }
+        };
+
+        function create() {
+            scene = this;
+            board = createBoard();
+            currentTurn = PLAYER;
+            gameOver = false;
+            animLock = false;
+
+            this.add.text(WIDTH / 2, 110, 'CONNECT FOUR', {
+                fontFamily: 'Segoe UI, Arial', fontSize: '64px', fontStyle: 'bold', color: '#ffffff'
+            }).setOrigin(0.5);
+
+            // this.add.text(WIDTH / 2, 195, 'HARD MODE', {
+            //     fontFamily: 'Segoe UI, Arial', fontSize: '30px', fontStyle: 'bold', color: '#ffd23f',
+            //     backgroundColor: '#2c3e6b', padding: { x: 20, y: 8 }
+            // }).setOrigin(0.5);
+
+            statusText = this.add.text(WIDTH / 2, 260, "Your turn (Red)", {
+                fontFamily: 'Segoe UI, Arial', fontSize: '38px', color: '#9fd3ff'
+            }).setOrigin(0.5);
+
+            const boardX = BOARD_PAD_X;
+            const boardY = BOARD_PAD_TOP;
+            const boardW = COLS * CELL;
+            const boardH = ROWS * CELL;
+
+            const panel = this.add.graphics();
+            panel.fillStyle(COLOR_BOARD, 1);
+            panel.fillRoundedRect(boardX - 15, boardY - 15, boardW + 30, boardH + 30, 24);
+
+            slotGraphics = [];
+            for (let r = 0; r < ROWS; r++) {
+                const rowArr = [];
+                for (let c = 0; c < COLS; c++) {
+                    const cx = boardX + c * CELL + CELL / 2;
+                    const cy = boardY + r * CELL + CELL / 2;
+                    const circle = this.add.circle(cx, cy, CELL / 2 - 16, COLOR_EMPTY_SLOT);
+                    circle.setStrokeStyle(3, 0x1c3a6e);
+                    rowArr.push(circle);
+                }
+                slotGraphics.push(rowArr);
+            }
+
+            hoverIndicator = this.add.circle(0, boardY - 50, CELL / 2 - 22, COLOR_PLAYER, 0.55).setVisible(false);
+
+            for (let c = 0; c < COLS; c++) {
+                const zoneX = boardX + c * CELL;
+                const zone = this.add.zone(zoneX, boardY, CELL, boardH + 80).setOrigin(0, 0).setInteractive();
+                zone.on('pointerover', () => {
+                    if (!gameOver && currentTurn === PLAYER && !animLock) {
+                        hoverIndicator.setX(zoneX + CELL / 2);
+                        hoverIndicator.setVisible(true);
+                    }
+                });
+                zone.on('pointerout', () => hoverIndicator.setVisible(false));
+                zone.on('pointerdown', () => handlePlayerMove(c));
+            }
+
+            scoreText = this.add.text(WIDTH / 2, boardY + boardH + 70, '', {
+                fontFamily: 'Segoe UI, Arial', fontSize: '38px', color: '#cfe3ff'
+            }).setOrigin(0.5);
+            updateScoreText();
+
+            aiThinkingText = this.add.text(WIDTH / 2, boardY - 50, '', {
+                fontFamily: 'Segoe UI, Arial', fontSize: '32px', color: '#ffd23f', fontStyle: 'italic'
+            }).setOrigin(0.5).setVisible(false);
+
+            restartBtn = this.add.text(WIDTH / 2, boardY + boardH + 170, '⟲ Restart', {
+                fontFamily: 'Segoe UI, Arial', fontSize: '38px', color: '#9fd3ff',
+                backgroundColor: '#1a2540', padding: { x: 30, y: 15 }
+            }).setOrigin(0.5).setInteractive({ useHandCursor: true });
+            restartBtn.on('pointerdown', () => resetGame());
+        }
+
+        function update() { }
+
+        function handlePlayerMove(col) {
+            if (gameOver || currentTurn !== PLAYER || animLock) return;
+            const validCols = getValidCols(board);
+            if (!validCols.includes(col)) return;
+
+            animLock = true;
+            hoverIndicator.setVisible(false);
+            const row = dropPiece(board, col, PLAYER);
+            animateDrop(row, col, PLAYER, () => {
+                const winLine = checkWinner(board, PLAYER);
+                if (winLine) {
+                    endGame(PLAYER, winLine);
+                    return;
+                }
+                if (isBoardFull(board)) {
+                    endGame(null, null);
+                    return;
+                }
+                currentTurn = AI;
+                statusText.setText("AI is thinking...");
+                animLock = false;
+                aiThinkingText.setVisible(true);
+                scene.time.delayedCall(450, doAiMove);
+            });
+        }
+
+        function doAiMove() {
+            if (gameOver) return;
+            const col = getAiMove(board, AI_DEPTH);
+            aiThinkingText.setVisible(false);
+            if (col === null || col === undefined) {
+                if (isBoardFull(board)) { endGame(null, null); }
+                return;
+            }
+            animLock = true;
+            const row = dropPiece(board, col, AI);
+            animateDrop(row, col, AI, () => {
+                const winLine = checkWinner(board, AI);
+                if (winLine) {
+                    endGame(AI, winLine);
+                    return;
+                }
+                if (isBoardFull(board)) {
+                    endGame(null, null);
+                    return;
+                }
+                currentTurn = PLAYER;
+                statusText.setText("Your turn (Red)");
+                animLock = false;
+            });
+        }
+
+        function animateDrop(row, col, piece, onComplete) {
+            const circle = slotGraphics[row][col];
+            const targetColor = piece === PLAYER ? COLOR_PLAYER : COLOR_AI;
+            const targetY = circle.y;
+            const startY = BOARD_PAD_TOP - 120;
+
+            circle.setFillStyle(targetColor, 1);
+            circle.y = startY;
+            circle.setAlpha(1);
+
+            scene.tweens.add({
+                targets: circle,
+                y: targetY,
+                duration: 320,
+                ease: 'Bounce.Out',
+                onComplete: onComplete
+            });
+        }
+
+        function endGame(winner, winLine) {
+            gameOver = true;
+            animLock = true;
+            hoverIndicator.setVisible(false);
+            aiThinkingText.setVisible(false);
+
+            if (winner === PLAYER) {
+                statusText.setText("🎉 You Win!");
+                scoreP++;
+            } else if (winner === AI) {
+                statusText.setText("AI Wins!");
+                scoreA++;
+            } else {
+                statusText.setText("It's a Draw!");
+                draws++;
+            }
+            updateScoreText();
+
+            if (winLine) {
+                winLine.forEach(([r, c]) => {
+                    scene.tweens.add({
+                        targets: slotGraphics[r][c],
+                        scale: 1.15,
+                        duration: 300,
+                        yoyo: true,
+                        repeat: 3
+                    });
+                });
+            }
+        }
+
+        function updateScoreText() {
+            scoreText.setText(`You: ${scoreP}    AI: ${scoreA}    Draws: ${draws}`);
+        }
+
+        function resetGame() {
+            board = createBoard();
+            currentTurn = PLAYER;
+            gameOver = false;
+            animLock = false;
+            hoverIndicator.setVisible(false);
+            aiThinkingText.setVisible(false);
+            statusText.setText("Your turn (Red)");
+            for (let r = 0; r < ROWS; r++) {
+                for (let c = 0; c < COLS; c++) {
+                    slotGraphics[r][c].setFillStyle(COLOR_EMPTY_SLOT, 1);
+                    slotGraphics[r][c].setScale(1);
+                }
+            }
+        }
+
+        new Phaser.Game(config);
+    </script>
+</body>
+
+</html>
